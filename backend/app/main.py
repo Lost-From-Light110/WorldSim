@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.db.database import init_db
 from app.services.simulation.runtime import runtime_manager
 
-FRONTEND_DIST_DIR = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 def create_app(*, init_database: bool = True, serve_spa: bool = True) -> FastAPI:
