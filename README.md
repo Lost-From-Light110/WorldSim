@@ -85,3 +85,31 @@ cd frontend
 npm run build
 npm test
 ```
+
+---
+
+## Deploying to Production
+
+WorldSim uses a **single-container deployment**: FastAPI serves the compiled React frontend (`frontend/dist`), REST API (`/api/*`), and WebSockets (`/ws/*`) from one origin—no CORS or WebSocket proxy configuration needed.
+
+### Option A: Render (Free Tier — 1-Click Blueprint)
+1. Sign in at https://render.com and click **New → Blueprint**.
+2. Connect your GitHub repo (`Lost-From-Light110/WorldSim`). Render automatically detects `render.yaml` and `Dockerfile`.
+3. When prompted for **`GEMINI_API_KEY`**, paste your Gemini API key.
+4. Click **Apply** — Render builds the Docker image and gives you a live `https://worldsim-xxxx.onrender.com` URL in ~3 minutes.
+
+### Option B: Railway
+1. Sign in at https://railway.app → **New Project → Deploy from GitHub Repo** → pick `WorldSim`.
+2. In **Variables**, add:
+   - `LLM_PROVIDER=gemini`
+   - `GEMINI_MODEL=gemini-3.1-flash-lite`
+   - `GEMINI_API_KEY=<your_key>`
+3. Generate a public domain under **Settings → Networking**.
+
+### Option C: Local Docker Build
+```bash
+docker build -t worldsim .
+docker run -p 8000:8000 -e LLM_PROVIDER=gemini -e GEMINI_API_KEY=your_key worldsim
+```
+Open http://localhost:8000.
+

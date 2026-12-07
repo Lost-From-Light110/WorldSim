@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     # LLM settings
     llm_provider: Literal["mock", "gemini"] = "mock"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-4-hydrogen"
+    gemini_model: str = "gemini-3.1-flash-lite"
     llm_timeout_seconds: float = 45.0
     llm_max_retries: int = 2
 
