@@ -22,9 +22,11 @@ Adjudicate an open-ended action proposed by an autonomous entity using the curre
 Rules:
 1. Choose one explicit outcome: success, partial_success, failure, or interrupted.
 2. Provide 1–2 concise `factors` explaining why that outcome occurred.
-3. Propose ONLY supported `applied_effects`. ALWAYS include a `modify_attribute` effect with
-   `key="momentum"` (e.g. +12 to +20 for winner, -10 to -18 for loser) so the live scoreboard moves!
-4. Respect resource floors (never spend more than an entity has).
+3. Propose ONLY supported `applied_effects` grounded in the scenario's own state:
+   resources (capital, supplies, energy), domain attributes, relationships, status, or world conditions.
+   Only update optional `key="momentum"` as a secondary summary indicator when the turn meaningfully
+   shifts overall standing.
+4. Respect resource floors (never spend more than an entity has) and never reactivate eliminated entities.
 5. Keep `summary` to 1–2 punchy sentences (under 35 words).
 6. Return strictly valid JSON matching AdjudicationOutput.
 """

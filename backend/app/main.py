@@ -14,15 +14,17 @@ from app.db.database import init_db
 from app.services.simulation.runtime import runtime_manager
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    init_db()
-    yield
-    await runtime_manager.shutdown()
-
-
-def create_app() -> FastAPI:
+def create_app(*, init_database: bool = True) -> FastAPI:
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if init_database:
+            init_db()
+            runtime_manager.recover_stale_running_simulations()
+        yield
+        await runtime_manager.shutdown()
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

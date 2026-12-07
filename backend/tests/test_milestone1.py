@@ -19,7 +19,7 @@ def client(tmp_path: Path):
     Base.metadata.create_all(bind=test_engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine, future=True)
 
-    app = create_app()
+    app = create_app(init_database=False)
 
     def override_get_db():
         db = TestingSessionLocal()

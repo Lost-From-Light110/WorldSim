@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import get_args
 
@@ -9,6 +10,17 @@ from app.schemas.actions import ActionProposal, EffectModel, EffectType
 from app.schemas.world import WorldState
 
 SUPPORTED_EFFECT_TYPES: frozenset[str] = frozenset(get_args(EffectType))
+VALID_STATUSES: frozenset[str] = frozenset({"active", "incapacitated", "eliminated", "inactive"})
+MAX_ABS_NUMERIC_VALUE = 1e9
+
+
+def _is_finite_number(val: object) -> bool:
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(float(val))
+        and abs(float(val)) <= MAX_ABS_NUMERIC_VALUE
+    )
 
 
 @dataclass(frozen=True)
@@ -129,6 +141,11 @@ class WorldRulesValidator:
         if et == "modify_world_condition":
             if not effect.key:
                 return ValidationResult(False, "modify_world_condition requires a key.")
+            if effect.numeric_delta is not None and not _is_finite_number(effect.numeric_delta):
+                return ValidationResult(False, "modify_world_condition numeric_delta is out of bounds.")
+            if isinstance(effect.value, (int, float)) and not isinstance(effect.value, bool):
+                if not _is_finite_number(effect.value):
+                    return ValidationResult(False, "modify_world_condition numeric value is out of bounds.")
             return ValidationResult(True)
 
         # All other effects require an existing target entity
@@ -137,34 +154,94 @@ class WorldRulesValidator:
                 False, f"Effect '{et}' references unknown target entity '{effect.target_entity_id}'."
             )
 
+        target = state.entities[effect.target_entity_id]
+
+        # Integrity invariant: an eliminated entity cannot be reactivated or mutated back to active
+        if et == "activate_entity":
+            if target.status == "eliminated":
+                return ValidationResult(
+                    False, f"Eliminated entity '{target.name}' cannot be reactivated."
+                )
+            return ValidationResult(True)
+
+        if et == "change_status":
+            if not isinstance(effect.value, str) or effect.value not in VALID_STATUSES:
+                return ValidationResult(
+                    False,
+                    f"change_status requires a valid status in {sorted(VALID_STATUSES)}.",
+                )
+            if target.status == "eliminated" and effect.value != "eliminated":
+                return ValidationResult(
+                    False,
+                    f"Eliminated entity '{target.name}' cannot transition to '{effect.value}'.",
+                )
+            return ValidationResult(True)
+
+        if et == "move_entity":
+            if not isinstance(effect.value, str) or effect.value not in state.locations:
+                return ValidationResult(
+                    False,
+                    f"move_entity references unknown location '{effect.value}'.",
+                )
+            if target.status == "eliminated":
+                return ValidationResult(False, f"Eliminated entity '{target.name}' cannot move.")
+            return ValidationResult(True)
+
+        if et == "modify_attribute":
+            if not effect.key or effect.numeric_delta is None or not _is_finite_number(effect.numeric_delta):
+                return ValidationResult(
+                    False, "modify_attribute requires a key and finite numeric_delta."
+                )
+            return ValidationResult(True)
+
+        if et == "set_attribute":
+            if not effect.key or effect.value is None:
+                return ValidationResult(False, "set_attribute requires a key and non-null value.")
+            if isinstance(effect.value, (int, float)) and not isinstance(effect.value, bool):
+                if not _is_finite_number(effect.value):
+                    return ValidationResult(
+                        False, f"set_attribute numeric value for '{effect.key}' is out of bounds."
+                    )
+            return ValidationResult(True)
+
         if et == "transfer_resource":
             if not effect.secondary_entity_id or effect.secondary_entity_id not in state.entities:
                 return ValidationResult(
                     False,
                     f"transfer_resource references unknown recipient '{effect.secondary_entity_id}'.",
                 )
-            if not effect.key or effect.numeric_delta is None or effect.numeric_delta <= 0:
+            if not effect.key or effect.numeric_delta is None or not _is_finite_number(effect.numeric_delta) or effect.numeric_delta <= 0:
                 return ValidationResult(
-                    False, "transfer_resource requires a resource key and positive numeric_delta."
+                    False, "transfer_resource requires a resource key and positive finite numeric_delta."
                 )
+            src_res = target.resources.get(effect.key)
+            if src_res is None:
+                return ValidationResult(
+                    False, f"Entity '{target.id}' does not have resource '{effect.key}'."
+                )
+            if (src_res.amount - effect.numeric_delta) < src_res.min_value:
+                return ValidationResult(
+                    False,
+                    f"Entity '{target.id}' lacks sufficient '{effect.key}' to transfer {effect.numeric_delta}.",
+                )
+            return ValidationResult(True)
 
         if et == "consume_resource":
-            if not effect.key or effect.numeric_delta is None:
+            if not effect.key or effect.numeric_delta is None or not _is_finite_number(effect.numeric_delta):
                 return ValidationResult(
-                    False, "consume_resource requires a resource key and numeric_delta."
+                    False, "consume_resource requires a resource key and finite numeric_delta."
                 )
-            ent = state.entities[effect.target_entity_id]
-            res = ent.resources.get(effect.key)
+            res = target.resources.get(effect.key)
             if res is None:
                 return ValidationResult(
-                    False, f"Entity '{ent.id}' does not have resource '{effect.key}'."
+                    False, f"Entity '{target.id}' does not have resource '{effect.key}'."
                 )
-            # Disallow spending below min_value when numeric_delta is negative (consumption)
             if effect.numeric_delta < 0 and (res.amount + effect.numeric_delta) < res.min_value:
                 return ValidationResult(
                     False,
-                    f"Resource '{effect.key}' on '{ent.id}' cannot drop below minimum {res.min_value}.",
+                    f"Resource '{effect.key}' on '{target.id}' cannot drop below minimum {res.min_value}.",
                 )
+            return ValidationResult(True)
 
         if et == "change_relationship":
             if not effect.secondary_entity_id or effect.secondary_entity_id not in state.entities:
@@ -172,5 +249,13 @@ class WorldRulesValidator:
                     False,
                     f"change_relationship references unknown secondary entity '{effect.secondary_entity_id}'.",
                 )
+            if effect.numeric_delta is not None and not _is_finite_number(effect.numeric_delta):
+                return ValidationResult(False, "change_relationship numeric_delta is out of bounds.")
+            return ValidationResult(True)
+
+        if et in ("add_status_effect", "remove_status_effect", "add_known_information"):
+            if not isinstance(effect.value, str) or not effect.value.strip():
+                return ValidationResult(False, f"Effect '{et}' requires a non-empty string value.")
+            return ValidationResult(True)
 
         return ValidationResult(True)

@@ -69,7 +69,20 @@ class StateManager:
             return False
 
         if et == "set_attribute" and eff.key and eff.value is not None:
-            target.attributes[eff.key] = eff.value
+            if eff.key == "momentum" and isinstance(eff.value, (int, float)) and not isinstance(eff.value, bool):
+                target.momentum = round(max(0.0, min(100.0, float(eff.value))), 1)
+                if target.momentum <= 0.0 and target.status == "active":
+                    target.status = "eliminated"
+                return True
+            val = eff.value
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                if eff.key in ("health", "morale", "political_stability", "durability"):
+                    val = round(max(0.0, min(100.0, float(val))), 2)
+                else:
+                    val = round(max(-1e9, min(1e9, float(val))), 2)
+            target.attributes[eff.key] = val
+            if eff.key == "health" and isinstance(val, (int, float)) and val <= 0.0 and target.status == "active":
+                target.status = "incapacitated"
             return True
 
         if et == "consume_resource" and eff.key and eff.numeric_delta is not None:
@@ -105,12 +118,16 @@ class StateManager:
             return True
 
         if et == "change_status" and isinstance(eff.value, str):
+            if target.status == "eliminated" and eff.value != "eliminated":
+                return False
             if eff.value in ("active", "incapacitated", "eliminated", "inactive"):
                 target.status = eff.value  # type: ignore[assignment]
                 return True
             return False
 
         if et == "activate_entity":
+            if target.status == "eliminated":
+                return False
             target.status = "active"
             return True
 

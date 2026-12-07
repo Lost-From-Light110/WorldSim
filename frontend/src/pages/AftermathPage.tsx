@@ -25,16 +25,24 @@ export function AftermathPage() {
 
   useEffect(() => {
     if (!id) return
-    setLoading(true)
+    let cancelled = false
     Promise.all([loadSimulation(id), api.getResults(id)])
       .then(([, res]) => {
-        setReport(res)
-        setLoading(false)
+        if (!cancelled) {
+          setReport(res)
+          setError(null)
+          setLoading(false)
+        }
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load aftermath report')
-        setLoading(false)
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load aftermath report')
+          setLoading(false)
+        }
       })
+    return () => {
+      cancelled = true
+    }
   }, [id, loadSimulation])
 
   if (loading) {

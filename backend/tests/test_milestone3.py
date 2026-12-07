@@ -22,7 +22,7 @@ def client(tmp_path: Path):
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine, future=True)
     test_runtime = SimulationRuntimeManager(session_factory=TestingSessionLocal)
 
-    app = create_app()
+    app = create_app(init_database=False)
 
     def override_get_db():
         db = TestingSessionLocal()

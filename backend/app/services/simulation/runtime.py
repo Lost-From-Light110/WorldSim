@@ -235,11 +235,42 @@ class SimulationRuntimeManager:
                 {"type": "error", "message": f"Simulation paused due to error: {exc}"},
             )
 
+    def recover_stale_running_simulations(self) -> int:
+        """Mark any simulations left in 'running' status from a prior process as 'paused'."""
+        session = self._session_factory()
+        try:
+            repo = SimulationRepository(session)
+            recovered = 0
+            for sim in repo.list_simulations(limit=500):
+                if sim.status == "running" and not self.is_running(sim.id):
+                    repo.update_status(sim, "paused")
+                    recovered += 1
+            return recovered
+        finally:
+            session.close()
+
     async def shutdown(self) -> None:
+        running_ids = list(self._tasks.keys())
         for task in list(self._tasks.values()):
             if not task.done():
                 task.cancel()
+        for task in list(self._tasks.values()):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
         self._tasks.clear()
+
+        # Persist 'paused' status in SQLite so restarted servers never show stale 'running' state
+        session = self._session_factory()
+        try:
+            repo = SimulationRepository(session)
+            for sim_id in running_ids:
+                sim = repo.get_simulation(sim_id)
+                if sim is not None and sim.status == "running":
+                    repo.update_status(sim, "paused")
+        finally:
+            session.close()
 
 
 runtime_manager = SimulationRuntimeManager()

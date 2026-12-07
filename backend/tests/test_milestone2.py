@@ -29,7 +29,7 @@ def env(tmp_path: Path):
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine, future=True)
     test_runtime = SimulationRuntimeManager(session_factory=TestingSessionLocal)
 
-    app = create_app()
+    app = create_app(init_database=False)
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -255,3 +255,70 @@ def test_play_pause_resume_stop_controls(env):
 
     # Stepping a stopped simulation returns 400
     assert client.post(f"/api/simulations/{sim_id}/step").status_code == 400
+
+
+def test_eliminated_entity_cannot_be_reactivated_and_bounds_enforced(env):
+    client, _, _ = env
+    sim = _create_sim_from_prompt(
+        client, "Goku and Saitama enter the Naruto universe during the Fourth Great Ninja War."
+    )
+    state = WorldState.model_validate(sim["world_state"])
+    validator = WorldRulesValidator()
+    sm = StateManager(validator)
+
+    # Eliminate Naruto
+    state.entities["naruto"].status = "eliminated"
+
+    # Cannot reactivate via activate_entity or change_status
+    assert not validator.validate_effect(
+        state, EffectModel(effect_type="activate_entity", target_entity_id="naruto")
+    ).is_valid
+    assert not validator.validate_effect(
+        state, EffectModel(effect_type="change_status", target_entity_id="naruto", value="active")
+    ).is_valid
+    committed = sm.apply_effects(
+        state,
+        [
+            EffectModel(effect_type="activate_entity", target_entity_id="naruto"),
+            EffectModel(effect_type="change_status", target_entity_id="naruto", value="active"),
+        ],
+    )
+    assert committed == []
+    assert state.entities["naruto"].status == "eliminated"
+
+    # move_entity to nonexistent location is rejected
+    assert not validator.validate_effect(
+        state, EffectModel(effect_type="move_entity", target_entity_id="goku", value="made_up_place")
+    ).is_valid
+
+    # set_attribute rejects absurd values and clamps bounded attributes
+    assert not validator.validate_effect(
+        state, EffectModel(effect_type="set_attribute", target_entity_id="goku", key="strength", value=1e12)
+    ).is_valid
+    sm.apply_effects(
+        state,
+        [EffectModel(effect_type="set_attribute", target_entity_id="goku", key="durability", value=250.0)],
+    )
+    assert state.entities["goku"].attributes["durability"] == 100.0
+
+
+@pytest.mark.asyncio
+async def test_runtime_shutdown_persists_paused_status(env):
+    client, SessionLocal, test_runtime = env
+    sim = _create_sim_from_prompt(
+        client, "Goku and Saitama enter the Naruto universe during the Fourth Great Ninja War."
+    )
+    sim_id = sim["id"]
+
+    # Mark running and register a task, then shut down
+    db = SessionLocal()
+    try:
+        await test_runtime.start(sim_id, db)
+    finally:
+        db.close()
+
+    await test_runtime.shutdown()
+
+    # Persisted status must now be 'paused', never stale 'running'
+    after = client.get(f"/api/simulations/{sim_id}").json()
+    assert after["status"] == "paused"
